@@ -451,6 +451,70 @@ def _save_compose_files(config: Config, env: Environment, project: Project,
         logger.warning(f"  ⚠️  Impossible de récupérer le compose via l'API : {e}")
 
 
+def _backup_env_file_remote(config: Config, env: Environment, project: Project,
+                            snap_dir: str) -> None:
+    """
+    Sauvegarde le .env via SSH (environnement distant, v3).
+
+    Le .env est dans le répertoire du projet sur le host distant.
+    On le lit via SSH et on le sauvegarde localement.
+
+    v3 : l'API ne renvoie plus envContent, donc on lit le fichier directement.
+    """
+    access = env.access
+    ssh_base = f"ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 -p {access.port}"
+    if access.ssh_key_path:
+        ssh_base += f" -i {access.ssh_key_path}"
+    ssh_target = f"{access.username}@{access.hostname}"
+
+    # Déterminer le chemin du répertoire du projet sur le host distant
+    # (via discover_host_paths)
+    project_dir = None
+    try:
+        from api import discover_host_paths
+        config = __import__('models').Config()  # Config globale
+        paths = discover_host_paths(config.arcane_api_url, config.arcane_api_key, env.id)
+        if paths.get('projects_dir'):
+            project_dir = f"{paths['projects_dir']}/{project.name}"
+    except Exception:
+        pass
+
+    if not project_dir:
+        # Fallback : utiliser le nom du projet
+        project_dir = f"/{project.name}"
+
+    if not project_dir:
+        logger.warning("  ⚠️  Impossible de déterminer le chemin du projet distant")
+        return
+
+    # Valider le chemin
+    q_dir = _ssh_quote(project_dir)
+    env_path = f"{q_dir}/.env"
+
+    # Vérifier que le fichier existe
+    check_cmd = f"{ssh_base} {ssh_target} 'test -e {env_path} && echo OK || echo NOT_FOUND'"
+    try:
+        check = subprocess.run(check_cmd, shell=True, capture_output=True, text=True, timeout=15)
+        if "NOT_FOUND" in check.stdout:
+            logger.info(f"  ℹ️  Pas de .env sur le host distant ({env_path})")
+            return
+    except Exception:
+        pass
+
+    # Lire le .env
+    read_cmd = f"{ssh_base} {ssh_target} 'cat {env_path}'"
+    try:
+        result = subprocess.run(read_cmd, shell=True, capture_output=True, text=True, timeout=30)
+        if result.returncode == 0 and result.stdout.strip():
+            with open(os.path.join(snap_dir, ".env"), "w") as f:
+                f.write(result.stdout)
+            logger.info(f"  📄 .env sauvegardé via SSH ({env_path})")
+        else:
+            logger.warning(f"  ⚠️  Échec de la lecture du .env via SSH : {result.stderr}")
+    except Exception as e:
+        logger.warning(f"  ⚠️  Erreur SSH lors de la lecture du .env : {e}")
+
+
 def _backup_bind_mount_local(bind_mounts: list[BindMount], snap_dir: str,
                                exclusions: list[str] = None) -> None:
     """

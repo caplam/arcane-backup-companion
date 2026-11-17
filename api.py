@@ -1,19 +1,32 @@
 """
-api.py — Appels à l'API Arcane.
+api.py — Appels à l'API Arcane (v3).
 
 Toutes les fonctions sont des wrappers autour de l'API REST.
 Un seul fichier à modifier si l'API Arcane change.
 
-Endpoints utilisés :
-  GET  /api/environments                    → liste des hôtes
-  GET  /api/environments/{id}/projects      → projets d'un hôte
-  GET  /api/environments/{id}/projects/{pid}/compose → compose + .env
-  POST /api/environments/{id}/projects/{pid}/down   → stop
-  POST /api/environments/{id}/projects/{pid}/up     → start
-  GET  /api/environments/{id}/containers/{cid}      → infos conteneur
-  POST /api/environments/{id}/volumes/{name}/backups → créer un volume backup
-  GET  /api/environments/{id}/volumes/backups/{bid}/download → télécharger
-  DELETE /api/environments/{id}/volumes/backups/{bid} → nettoyer
+MIGRATION v2 → v3 (2026-11)
+--------------------------
+Les routes `/api/environments/...` sont remplacées par `/api/agents/...`
+(le terme "environment" est devenu "agent"). Les actions passent par le
+query parameter `?action=`. Le start/stop de projet a changé :
+  - stop : POST /agents/{id}/projects/{pid}?action=down
+  - start: POST /agents/{id}/projects/{pid}/deploy?action=up
+    → réponse en STREAMING (NDJSON : {"activityId"} / {"log"} / {"done"} /
+    {"error"}). L'ancien endpoint `/up` n'existe plus.
+Le `.env` est retourné par l'API (envContent) **SEULEMENT SI** le compose
+référence `env_file:`. Sinon, envContent est absent.
+
+Endpoints utilisés (v3) :
+  GET    /api/agents                                  → liste des agents (hôtes)
+  GET    /api/agents/{id}/projects                   → projets d'un agent
+  GET    /api/agents/{id}/projects/{pid}/compose     → compose (envFileExists, sans .env)
+  GET    /api/agents/{id}/projects/{pid}/runtime     → état d'exécution
+  POST   /api/agents/{id}/projects/{pid}?action=down → stop
+  POST   /api/agents/{id}/projects/{pid}/deploy?action=up → start (streaming)
+  GET    /api/agents/{id}/containers/{cid}           → infos conteneur
+  POST   /api/agents/{id}/volumes/{name}/backups    → créer un volume backup
+  GET    /api/agents/{id}/volumes/backups/{bid}/download → télécharger
+  DELETE /api/agents/{id}/volumes/backups/{bid}     → nettoyer
 
 Erreurs : toutes les fonctions lèvent ArcaneError en cas d'échec.
 """
@@ -90,12 +103,12 @@ def check_connection(api_url: str, api_key: str) -> bool:
     """
     Vérifie que l'API Arcane est joignable.
 
-    Appelle /environments (appel léger, < 1s).
+    Appelle /agents (appel léger, < 1s).
     Retourne True si la connexion est OK, False sinon.
     Utile au début de --run pour éviter une cascade d'erreurs.
     """
     try:
-        resp = _curl("GET", f"{api_url}/environments", api_key)
+        resp = _curl("GET", f"{api_url}/agents", api_key)
         return "data" in resp
     except ArcaneError:
         return False
@@ -107,21 +120,24 @@ def list_environments(api_url: str, api_key: str) -> list[dict]:
 
     Format : [{ "id": "0", "name": "hote_local", "status": "online" }, ...]
     """
-    resp = _curl("GET", f"{api_url}/environments", api_key)
+    resp = _curl("GET", f"{api_url}/agents", api_key)
     return resp.get("data", [])
 
 
 def list_projects(api_url: str, api_key: str, env_id: str, limit: int = 50) -> list[dict]:
     """
-    Liste tous les projets d'un environnement.
+    Liste tous les projets d'un agent.
 
     Pagination : on commence avec ?limit=50 et on boucle si nécessaire.
+    v3 : GET /agents/{id}/projects (l'ancien /environments est retiré).
+    Note : les totaux v3 retournent -1 sans includeTotal=true ; on ne s'appuie
+    pas sur les totaux mais sur la longueur du batch (idempotent).
     """
     projects = []
     start = 0
 
     while True:
-        resp = _curl("GET", f"{api_url}/environments/{env_id}/projects?start={start}&limit={limit}", api_key)
+        resp = _curl("GET", f"{api_url}/agents/{env_id}/projects?start={start}&limit={limit}", api_key)
         batch = resp.get("data", [])
         projects.extend(batch)
 
@@ -139,20 +155,23 @@ def get_project_compose(api_url: str, api_key: str, env_id: str, project_id: str
     Retourne : { "composeContent": "...", "envContent": "...",
                  "composeFileName": "compose.yaml", "services": [...] }
     """
-    resp = _curl("GET", f"{api_url}/environments/{env_id}/projects/{project_id}/compose", api_key)
+    resp = _curl("GET", f"{api_url}/agents/{env_id}/projects/{project_id}/compose", api_key)
     return resp.get("data", {})
 
 
 def get_project_runtime(api_url: str, api_key: str, env_id: str, project_id: str) -> dict:
     """Retourne l'état d'exécution d'un projet (running/stopped, services)."""
-    resp = _curl("GET", f"{api_url}/environments/{env_id}/projects/{project_id}/runtime", api_key)
+    resp = _curl("GET", f"{api_url}/agents/{env_id}/projects/{project_id}/runtime", api_key)
     return resp.get("data", {})
 
 
 def stop_project(api_url: str, api_key: str, env_id: str, project_id: str) -> bool:
-    """Arrête un projet (tous ses conteneurs). Retourne True si OK."""
+    """Arrête un projet (tous ses conteneurs). Retourne True si OK.
+
+    v3 : l'action passe par ?action=down (l'ancien endpoint /down est retiré).
+    """
     try:
-        _curl("POST", f"{api_url}/environments/{env_id}/projects/{project_id}/down",
+        _curl("POST", f"{api_url}/agents/{env_id}/projects/{project_id}?action=down",
               api_key, raw_response=True)
         return True
     except ArcaneError:
@@ -160,11 +179,32 @@ def stop_project(api_url: str, api_key: str, env_id: str, project_id: str) -> bo
 
 
 def start_project(api_url: str, api_key: str, env_id: str, project_id: str) -> bool:
-    """Démarre un projet. Retourne True si OK."""
+    """Démarre un projet. Retourne True si OK.
+
+    v3 : le start passe par /deploy?action=up (l'ancien endpoint /up est retiré).
+    La réponse est en STREAMING (NDJSON) : {"activityId"} / {"log"} / {"done"} /
+    {"error"}. On considère le projet démarré si la ligne {"done":true} est
+    reçue sans {"error"}. Le timeout long couvre le boot complet des services.
+    """
     try:
-        _curl("POST", f"{api_url}/environments/{env_id}/projects/{project_id}/up",
-              api_key, data="{}", raw_response=True)
-        return True
+        resp = _curl("POST", f"{api_url}/agents/{env_id}/projects/{project_id}/deploy?action=up",
+                     api_key, raw_response=True, timeout=600)
+        body = resp.get("body", "") if resp else ""
+        # Analyse des lignes NDJSON : on cherche done:true et on rejette tout error.
+        has_done = False
+        for line in body.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if obj.get("done") is True:
+                has_done = True
+            if obj.get("error"):
+                return False
+        return has_done
     except ArcaneError:
         return False
 
@@ -178,7 +218,7 @@ def create_volume_backup(api_url: str, api_key: str, env_id: str, volume_name: s
     # La création d'un backup déclenche l'archivage du volume côté agent
     # Arcane (opération synchrone, peut dépasser 30s pour les gros volumes).
     # Timeout long en garde-fou ; pas de notion de progression ici.
-    resp = _curl("POST", f"{api_url}/environments/{env_id}/volumes/{volume_name}/backups",
+    resp = _curl("POST", f"{api_url}/agents/{env_id}/volumes/{volume_name}/backups",
                  api_key, timeout=300)
     return resp.get("data", {}).get("id")
 
@@ -191,7 +231,7 @@ def download_volume_backup(api_url: str, api_key: str, env_id: str,
         # plusieurs centaines de Mo voire Go). On contrôle par la PROGRESSION
         # (curl --speed-limit/--speed-time) : tant que ça transfère, on attend.
         # Le timeout=3600 n'est qu'un garde-fou absolu contre un serveur muet.
-        _curl("GET", f"{api_url}/environments/{env_id}/volumes/backups/{backup_id}/download",
+        _curl("GET", f"{api_url}/agents/{env_id}/volumes/backups/{backup_id}/download",
               api_key, output_file=dest_path, timeout=3600, progress_timeout=True)
         return True
     except ArcaneError:
@@ -201,7 +241,7 @@ def download_volume_backup(api_url: str, api_key: str, env_id: str,
 def delete_volume_backup(api_url: str, api_key: str, env_id: str, backup_id: str) -> bool:
     """Supprime un backup de volume sur le serveur distant."""
     try:
-        _curl("DELETE", f"{api_url}/environments/{env_id}/volumes/backups/{backup_id}", api_key)
+        _curl("DELETE", f"{api_url}/agents/{env_id}/volumes/backups/{backup_id}", api_key)
         return True
     except ArcaneError:
         return False
@@ -209,7 +249,7 @@ def delete_volume_backup(api_url: str, api_key: str, env_id: str, backup_id: str
 
 def get_container_details(api_url: str, api_key: str, env_id: str, container_id: str) -> dict:
     """Détails d'un conteneur (mounts, volumes, labels)."""
-    resp = _curl("GET", f"{api_url}/environments/{env_id}/containers/{container_id}", api_key)
+    resp = _curl("GET", f"{api_url}/agents/{env_id}/containers/{container_id}", api_key)
     return resp.get("data", {})
 
 
