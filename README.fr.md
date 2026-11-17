@@ -6,6 +6,8 @@ Sauvegarde unifiée et automatique des projets Docker gérés par [Arcane](https
 
 Arcane Backup Companion (ABC) découvre automatiquement les environnements et projets via l'API Arcane, sauvegarde leurs données (compose, .env, bind mounts) avec une rétention GFS, et permet une restauration simple ou une extraction vers un autre hôte.
 
+> **v2.2** : ABC est maintenant compatible avec **Arcane v3** (nouvelle API : `/agents`, `?action=`, streaming NDJSON). Le fichier `.env` est maintenant sauvegardé **même si** le compose ne référence pas `env_file:`. Voir [CHANGELOG](CHANGELOG.md) pour le détail.
+> 
 > **v2.1** : ABC détecte maintenant les bind mounts relatifs (`./config.yaml`) et les fichiers `.env` nommés (`dashboard.env`, `proxy.env`). Les volumes Docker sont gérés par la sauvegarde intégrée d'Arcane. Voir [CHANGELOG](CHANGELOG.md) pour le détail.
 
 ## Fonctionnalités

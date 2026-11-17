@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.2.0 — 2026-11-17
+
+### Migration Arcane v2 → v3
+
+**Contexte** : Arcane a publié sa v3 avec une **nouvelle API** (endpoints `/agents` au lieu de `/environments`, actions `up`/`down` via query params, streaming NDJSON pour les déploiements). ABC v2.1.0 était incompatible avec cette nouvelle API.
+
+**Changements** :
+
+- **`api.py`** : migration complète vers l'API v3
+  - Endpoints `/environments` → `/agents`
+  - Actions `up`/`down` : `/up` et `/down` → `?action=up` et `?action=down`
+  - Déploiement : `/deploy` retourne maintenant un **stream NDJSON** (au lieu d'une réponse JSON unique)
+  - Runtime : `/runtime` → `/runtime` (inchangé, mais la structure de la réponse a évolué)
+  - Compose : `/compose` → `/compose` (inchangé, mais `envContent` est maintenant retourné si le `.env` existe et est non vide, **indépendamment** de `env_file:` dans le compose)
+
+- **`backup.py`** : simplification
+  - Retire la fonction `_backup_env_file_remote()` (workaround SSH, plus nécessaire puisque l'API v3 retourne `envContent`)
+  - Le `.env` est maintenant sauvegardé **exclusivement** via l'API (`envContent`), y compris pour les hosts SSH
+
+- **`config.yaml`** : mise à jour pour v3
+  - Les URLs et les permissions sont inchangées (la clé API existante fonctionne avec v3)
+
+### Impact pour l'utilisateur
+
+- **Aucun** : la migration est transparente. Les backups continuent de fonctionner comme avant.
+- **Nouveau** : le `.env` est sauvegardé **même si** le compose ne référence pas `env_file:` (comportement plus robuste que v2, où seul le `.env` racine était sauvegardé).
+
+### Pièges
+
+- **`.env` vides** : les `.env` vides (créés par défaut par Arcane à la création d'un projet) **ne sont pas sauvegardés** (normal, rien à sauvegarder).
+- **Permissions** : aucune évolution requise. La clé API existante fonctionne avec v3.
+
 ## 2.1.0 — 2026-10-17
 
 ### Détection des bind mounts relatifs et des fichiers .env nommés
