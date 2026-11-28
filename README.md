@@ -6,6 +6,8 @@ Unified, automatic backup for Docker projects managed by [Arcane](https://github
 
 Arcane Backup Companion (ABC) discovers environments and projects automatically through the Arcane API, backs up their data (compose files, .env, bind mounts) with GFS retention, and supports restore in place or extraction to another host.
 
+> **v2.3** : ABC now triggers **per-volume backups via Arcane v3 API** (`POST /agents/{id}/volumes/{name}/backups`). Retention is managed by Arcane (rustic, 30 days). ABC stops/starts the project itself. See [CHANGELOG](CHANGELOG.md) for details.
+> 
 > **v2.2** : ABC is now compatible with **Arcane v3** (new API: `/agents`, `?action=`, NDJSON streaming). The `.env` file is now saved **even if** the compose does not reference `env_file:`. See [CHANGELOG](CHANGELOG.md) for details.
 > 
 > **v2.1** : ABC now detects relative bind mounts (`./config.yaml`) and named `.env` files (`dashboard.env`, `proxy.env`). Docker volumes are managed by Arcane's built-in backup. See [CHANGELOG](CHANGELOG.md) for details.
@@ -15,17 +17,52 @@ Arcane Backup Companion (ABC) discovers environments and projects automatically 
 - **Multi-host** : backs up Docker projects spread across multiple servers (local direct access or SSH)
 - **Auto-discovery** : environments and projects listed from the Arcane API
 - **Essential data only** : compose files (all variants), `.env` (root + named), bind mounts (absolute + relative)
-- **GFS retention** : Grandfather-Father-Son (daily / weekly) — capped at ~5 weeks to stay within Arcane's 30-day volume retention
+- **Docker volume backups** : triggered via Arcane v3 API (per-volume), retention managed by Arcane (rustic, 30 days)
+- **GFS retention** : Grandfather-Father-Son (daily / weekly) — for compose/.env/bind mounts (volumes are managed by Arcane)
 - **Restore** : in place (with stop/start) or extract to a directory (migration)
 - **Hot SQLite backup** : consistent backup of the Arcane database without downtime
 - **Per-host logs** : one log per environment, automatically purged when the associated snapshots are gone
 - **Backup tiers** : `daily` / `weekly` / `all` based on each project's retention policy
+
+### Docker volume backups
+
+ABC triggers Docker volume backups via the Arcane v3 API. For each selected volume:
+
+1. ABC stops the project (if running) — **always**, to ensure a consistent snapshot
+2. ABC calls `POST /agents/{id}/volumes/{name}/backups` to trigger the backup
+3. Arcane executes the backup and stores it on its local storage (NFS `/backups`)
+4. ABC polls the backup status until it reaches `succeeded` or `failed`
+5. ABC starts the project (if it was running)
+
+**Retention is managed by Arcane** (rustic, 30 days by default). ABC does not
+download or delete volume backups.
+
+**Scope** : ABC manages Docker volumes **except** Nextcloud volumes. Nextcloud
+manages its own backups and updates. The Arcane backup policy should use a
+blocklist to exclude Nextcloud volumes from ABC's scope.
 
 ## Requirements
 
 - Python 3.10+
 - An [Arcane](https://github.com/arcane) server with an API key
 - Access to the Docker hosts : local filesystem (direct access) or SSH (public key)
+
+### Arcane API key permissions
+
+ABC requires the following Arcane API key permissions to function:
+
+| Permission | Used for |
+|---|---|
+| `agents:list` | List all agents (hosts) |
+| `agents:read` | Read agent details, projects, containers, volumes |
+| `projects:stop` | Stop a project before backup |
+| `projects:start` | Start a project after backup |
+| `system-backups:list` | List backups and backup history |
+| `system-backups:read` | View backup policies and settings |
+| `system-backups:create` | Trigger volume backups (`POST /agents/{id}/volumes/{name}/backups`) |
+
+Without `system-backups:create`, ABC cannot trigger volume backups and will fail
+with a 403 error.
 
 ## Installation
 
