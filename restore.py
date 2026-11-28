@@ -30,7 +30,6 @@ from models import Config, Environment, Project, AccessMode, Retention
 from api import (
     ArcaneError, check_connection,
     get_project_compose, stop_project, start_project,
-    create_volume_backup, download_volume_backup, delete_volume_backup,
     discover_host_paths,
 )
 from prune import discover_snapshots, load_metadata, RetentionPolicy

@@ -30,7 +30,7 @@ from api import (
     ArcaneError, check_connection,
     get_project_compose, get_project_runtime,
     stop_project, start_project,
-    create_volume_backup, download_volume_backup, delete_volume_backup,
+    trigger_volume_backup, check_volume_backup_status,
     get_container_details, discover_host_paths
 )
 from prune import run_prune, save_metadata, RetentionPolicy
@@ -730,16 +730,23 @@ def _backup_volumes(config: Config, env: Environment,
                     volumes: list[DockerVolume], snap_dir: str,
                     report=None, env_name: str = "", proj_name: str = "") -> None:
     """
-    Sauvegarde les volumes Docker via l'API Arcane.
+    Sauvegarde les volumes Docker via l'API Arcane (per-volume).
 
     Pour chaque volume sélectionné :
-      1. Créer un backup via l'API
-      2. Télécharger le backup
-      3. Supprimer le backup distant (pour ne pas accumuler)
+      1. Déclencher un backup via l'API (Arcane exécute et stocke sur NFS)
+      2. Vérifier le statut via l'historique (polling)
+
+    La rétention est gérée par Arcane (rustic, 30 jours par défaut).
+    ABC ne télécharge plus les backups ni ne les supprime.
+
+    Le stop/start du projet est géré par le caller (backup_project),
+    pas ici — le projet est déjà arrêté avant d'appeler cette fonction.
 
     report : BackupReport optionnel — les échecs de volumes y sont enregistrés
     pour apparaître dans le récap final (et dans les notifications).
     """
+    import time
+
     failed = 0
     total = sum(1 for v in volumes if v.selected)
 
@@ -750,67 +757,44 @@ def _backup_volumes(config: Config, env: Environment,
 
         logger.info(f"    💾 Backup du volume Docker '{vol.name}'...")
 
-        # Créer le backup
-        try:
-            backup_id = create_volume_backup(
-                config.arcane_api_url, config.arcane_api_key,
-                env.id, vol.name
-            )
-        except ArcaneError as e:
-            logger.error(f"    ❌ Échec création backup pour '{vol.name}' : {e}")
-            failed += 1
-            continue
+        # Déclencher le backup
+        backup_id = trigger_volume_backup(
+            config.arcane_api_url, config.arcane_api_key,
+            env.id, vol.name
+        )
 
         if not backup_id:
-            logger.error(f"    ❌ API n'a pas retourné d'ID de backup pour '{vol.name}'")
+            logger.error(f"    ❌ Échec déclenchement backup pour '{vol.name}'")
             failed += 1
             continue
 
-        logger.info(f"    📥 Téléchargement du backup {backup_id}...")
+        logger.info(f"    📦 Backup déclenché : {backup_id}")
 
-        # Télécharger
-        dest_path = os.path.join(snap_dir, f"volume_{vol.name}.tar.gz")
-        try:
-            success = download_volume_backup(
-                config.arcane_api_url, config.arcane_api_key,
-                env.id, backup_id, dest_path
-            )
-        except ArcaneError as e:
-            logger.error(f"    ❌ Échec téléchargement backup '{vol.name}' : {e}")
-            failed += 1
-            continue
-
-        if not success:
-            logger.error(f"    ❌ Téléchargement échoué pour '{vol.name}'")
-            failed += 1
-            continue
-
-        # Vérifier le fichier téléchargé
-        if os.path.isfile(dest_path):
-            size = os.path.getsize(dest_path)
-            logger.info(f"    ✅ Volume '{vol.name}' téléchargé : {size / 1024:.1f} Ko")
-            if size < 2048:  # < 2 Ko = volume vide probable (bug Arcane size=0)
-                logger.warning(
-                    f"    ⚠️  Volume '{vol.name}' : archive de {size} octets — "
-                    f"suspect (bug Arcane ≥2.10 size=0 / download 403 ?)"
-                )
-
-        # Nettoyer le backup distant
-        try:
-            delete_volume_backup(
+        # Vérifier le statut (polling, max 5 minutes)
+        status = None
+        for attempt in range(30):  # 30 × 10s = 300s max
+            time.sleep(10)
+            status = check_volume_backup_status(
                 config.arcane_api_url, config.arcane_api_key,
                 env.id, backup_id
             )
-            logger.info(f"    🧹 Backup distant {backup_id} supprimé")
-        except ArcaneError as e:
-            logger.warning(f"    ⚠️  Impossible de supprimer le backup distant {backup_id} : {e}")
+            if status in ("succeeded", "failed"):
+                break
+
+        if status == "succeeded":
+            logger.info(f"    ✅ Volume '{vol.name}' sauvegardé (rétention Arcane)")
+        elif status == "failed":
+            logger.error(f"    ❌ Volume '{vol.name}' : échec du backup")
+            failed += 1
+        else:
+            logger.warning(f"    ⚠️  Volume '{vol.name}' : statut inconnu après 5min (backup_id={backup_id})")
+            failed += 1
 
     # Reporter les échecs dans le récap (sinon échec silencieux !)
     if report is not None and failed:
         if failed == total:
             report.error(env_name, proj_name,
-                         f"Tous les volumes Docker en échec ({failed}/{total}) — "
-                         f"bug API Arcane ≥2.10 probable (download 403 / size=0)")
+                         f"Tous les volumes Docker en échec ({failed}/{total})")
         else:
             report.warn(env_name, proj_name,
                         f"Volumes Docker partiellement en échec ({failed}/{total})")

@@ -209,42 +209,52 @@ def start_project(api_url: str, api_key: str, env_id: str, project_id: str) -> b
         return False
 
 
-def create_volume_backup(api_url: str, api_key: str, env_id: str, volume_name: str) -> Optional[str]:
+def trigger_volume_backup(api_url: str, api_key: str, env_id: str, volume_name: str) -> Optional[str]:
     """
-    Crée un backup d'un volume Docker via l'API Arcane.
+    Déclenche un backup d'un volume Docker via l'API Arcane (per-volume).
 
-    Retourne l'ID du backup à télécharger, ou None si échec.
+    L'arcane agent exécute le backup et le stocke localement (NFS /backups).
+    La rétention est gérée par Arcane (rustic, 30 jours par défaut).
+    ABC ne télécharge plus le backup ni ne le supprime.
+
+    Retourne l'ID du backup, ou None si échec.
     """
-    # La création d'un backup déclenche l'archivage du volume côté agent
-    # Arcane (opération synchrone, peut dépasser 30s pour les gros volumes).
-    # Timeout long en garde-fou ; pas de notion de progression ici.
-    resp = _curl("POST", f"{api_url}/agents/{env_id}/volumes/{volume_name}/backups",
-                 api_key, timeout=300)
-    return resp.get("data", {}).get("id")
-
-
-def download_volume_backup(api_url: str, api_key: str, env_id: str,
-                           backup_id: str, dest_path: str) -> bool:
-    """Télécharge un backup de volume vers un fichier local."""
     try:
-        # Le téléchargement transfère l'archive complète du volume (peut être
-        # plusieurs centaines de Mo voire Go). On contrôle par la PROGRESSION
-        # (curl --speed-limit/--speed-time) : tant que ça transfère, on attend.
-        # Le timeout=3600 n'est qu'un garde-fou absolu contre un serveur muet.
-        _curl("GET", f"{api_url}/agents/{env_id}/volumes/backups/{backup_id}/download",
-              api_key, output_file=dest_path, timeout=3600, progress_timeout=True)
-        return True
+        resp = _curl("POST", f"{api_url}/agents/{env_id}/volumes/{volume_name}/backups",
+                     api_key, timeout=300)
+        if resp is None:
+            return None
+        data = resp.get("data")
+        if data is None:
+            return None
+        return data.get("id")
     except ArcaneError:
-        return False
+        return None
 
 
-def delete_volume_backup(api_url: str, api_key: str, env_id: str, backup_id: str) -> bool:
-    """Supprime un backup de volume sur le serveur distant."""
+def check_volume_backup_status(api_url: str, api_key: str, env_id: str,
+                               backup_id: str) -> Optional[str]:
+    """
+    Vérifie le statut d'un backup de volume via l'historique global.
+
+    L'endpoint GET /agents/{id}/volumes/backups/{id} n'est pas accessible
+    avec la clé API actuelle (403). On cherche le backup dans l'historique
+    global (GET /backups/history) par son ID.
+
+    Retourne le statut ("succeeded", "failed", "running"), ou None si non trouvé.
+    """
     try:
-        _curl("DELETE", f"{api_url}/agents/{env_id}/volumes/backups/{backup_id}", api_key)
-        return True
+        resp = _curl("GET", f"{api_url}/backups/history?limit=50",
+                     api_key, timeout=30)
+        if resp is None:
+            return None
+        items = resp.get("data") or []
+        for item in items:
+            if item.get("id") == backup_id:
+                return item.get("status")
+        return None
     except ArcaneError:
-        return False
+        return None
 
 
 def get_container_details(api_url: str, api_key: str, env_id: str, container_id: str) -> dict:
