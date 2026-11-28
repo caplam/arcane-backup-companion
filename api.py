@@ -221,7 +221,7 @@ def trigger_volume_backup(api_url: str, api_key: str, env_id: str, volume_name: 
     """
     try:
         resp = _curl("POST", f"{api_url}/agents/{env_id}/volumes/{volume_name}/backups",
-                     api_key, timeout=300)
+                     api_key, timeout=30)
         if resp is None:
             return None
         data = resp.get("data")
@@ -247,7 +247,7 @@ def check_volume_backup_status(api_url: str, api_key: str, env_id: str,
       - None si non trouvée
     """
     try:
-        resp = _curl("GET", f"{api_url}/agents/{env_id}/activities?limit=50",
+        resp = _curl("GET", f"{api_url}/agents/{env_id}/activities?limit=100",
                      api_key, timeout=30)
         if resp is None:
             return None

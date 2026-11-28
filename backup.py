@@ -21,6 +21,7 @@ import json
 import shutil
 import logging
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -745,8 +746,6 @@ def _backup_volumes(config: Config, env: Environment,
     report : BackupReport optionnel — les échecs de volumes y sont enregistrés
     pour apparaître dans le récap final (et dans les notifications).
     """
-    import time
-
     failed = 0
     total = sum(1 for v in volumes if v.selected)
 
@@ -771,15 +770,21 @@ def _backup_volumes(config: Config, env: Environment,
         logger.info(f"    📦 Backup déclenché : {backup_id}")
 
         # Vérifier le statut (polling, max 5 minutes)
-        status = None
-        for attempt in range(30):  # 30 × 10s = 300s max
-            time.sleep(10)
-            status = check_volume_backup_status(
-                config.arcane_api_url, config.arcane_api_key,
-                env.id, backup_id
-            )
-            if status in ("succeeded", "failed"):
-                break
+        # Premier check après 3s (les petits volumes sont rapides), puis toutes les 10s
+        time.sleep(3)
+        status = check_volume_backup_status(
+            config.arcane_api_url, config.arcane_api_key,
+            env.id, backup_id
+        )
+        if status not in ("succeeded", "failed"):
+            for attempt in range(29):  # 29 × 10s = 290s (total ~5min)
+                time.sleep(10)
+                status = check_volume_backup_status(
+                    config.arcane_api_url, config.arcane_api_key,
+                    env.id, backup_id
+                )
+                if status in ("succeeded", "failed"):
+                    break
 
         if status == "succeeded":
             logger.info(f"    ✅ Volume '{vol.name}' sauvegardé (rétention Arcane)")
@@ -1116,8 +1121,6 @@ def backup_project(config: Config, env: Environment, project: Project,
 
     if is_agent:
         logger.info("  ⚠️  Agent Arcane détecté — arrêt/démarrage via SSH")
-
-    import time
 
     # 2. Vérifier l'état et arrêter si nécessaire
     logger.info("  ⏹️  Étape 2/5 : Arrêt du projet")
