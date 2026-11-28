@@ -1,5 +1,57 @@
 # Changelog
 
+## 2.3.0 — 2026-11-28
+
+### Backup des volumes Docker via l'API Arcane v3
+
+**Contexte** : ABC gère désormais les backups des volumes Docker via l'API Arcane (per-volume), au lieu de les télécharger et de les supprimer. La rétention est déléguée à Arcane (rustic, 30 jours).
+
+**Changements** :
+
+- **`api.py`** :
+  - `trigger_volume_backup()` : déclenche un backup de volume via `POST /agents/{id}/volumes/{name}/backups`
+  - `check_volume_backup_status()` : vérifie le statut via `GET /agents/{id}/activities` (resourceId = backup_id)
+  - Suppression des fonctions obsolètes : `create_volume_backup`, `download_volume_backup`, `delete_volume_backup`
+
+- **`backup.py`** :
+  - `_backup_volumes()` : simplifié — déclenche le backup, poll le statut, pas de download/delete
+  - Le stop/start du projet est géré par `backup_project()` (stop toujours si running)
+  - Ajout du module `time` pour le polling
+
+- **`restore.py`** :
+  - Retire les imports obsolètes
+
+- **`__init__.py`** :
+  - Version bump 2.2.0 → 2.3.0
+
+### Permissions API requises
+
+ABC nécessite les permissions suivantes sur la clé API Arcane :
+
+| Permission | Usage |
+|---|---|
+| `agents:list` | Lister les agents (hosts) |
+| `agents:read` | Lire les détails, projets, conteneurs, volumes |
+| `projects:stop` | Arrêter un projet avant backup |
+| `projects:start` | Redémarrer un projet après backup |
+| `system-backups:list` | Lister les backups et activités |
+| `system-backups:read` | Voir les policies et configs |
+| `system-backups:create` | Déclencher les backups de volumes |
+
+### Périmètre
+
+- **ABC gère** : les volumes Docker **hors Nextcloud**
+- **Nextcloud** : gère ses propres backups et updates (exclu du périmètre ABC)
+- **Rétention** : gérée par Arcane (rustic, 30 jours par défaut)
+
+### Flux par volume
+
+1. ABC stoppe le projet (toujours, si running)
+2. ABC appelle `POST /agents/{id}/volumes/{name}/backups`
+3. Arcane exécute le backup et le stocke sur NFS `/backups`
+4. ABC poll `GET /agents/{id}/activities` jusqu'à `succeeded`/`failed` (max 5min)
+5. ABC démarre le projet (si was_running)
+
 ## 2.2.0 — 2026-11-17
 
 ### Migration Arcane v2 → v3

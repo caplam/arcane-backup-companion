@@ -235,23 +235,32 @@ def trigger_volume_backup(api_url: str, api_key: str, env_id: str, volume_name: 
 def check_volume_backup_status(api_url: str, api_key: str, env_id: str,
                                backup_id: str) -> Optional[str]:
     """
-    Vérifie le statut d'un backup de volume via l'historique global.
+    Vérifie le statut d'un backup de volume via les activités de l'agent.
 
-    L'endpoint GET /agents/{id}/volumes/backups/{id} n'est pas accessible
-    avec la clé API actuelle (403). On cherche le backup dans l'historique
-    global (GET /backups/history) par son ID.
+    L'endpoint GET /agents/{id}/activities liste les activités avec leur statut.
+    On cherche l'activité dont le resourceId correspond au backup_id.
 
-    Retourne le statut ("succeeded", "failed", "running"), ou None si non trouvé.
+    Retourne le statut normalisé :
+      - "succeeded" si status="success"
+      - "failed" si status="failure"
+      - "running" si l'activité est en cours
+      - None si non trouvée
     """
     try:
-        resp = _curl("GET", f"{api_url}/backups/history?limit=50",
+        resp = _curl("GET", f"{api_url}/agents/{env_id}/activities?limit=50",
                      api_key, timeout=30)
         if resp is None:
             return None
         items = resp.get("data") or []
         for item in items:
-            if item.get("id") == backup_id:
-                return item.get("status")
+            if item.get("resourceId") == backup_id:
+                status = item.get("status", "")
+                if status == "success":
+                    return "succeeded"
+                elif status == "failure":
+                    return "failed"
+                else:
+                    return "running"
         return None
     except ArcaneError:
         return None

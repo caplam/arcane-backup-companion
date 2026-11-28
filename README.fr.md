@@ -6,6 +6,8 @@ Sauvegarde unifiée et automatique des projets Docker gérés par [Arcane](https
 
 Arcane Backup Companion (ABC) découvre automatiquement les environnements et projets via l'API Arcane, sauvegarde leurs données (compose, .env, bind mounts) avec une rétention GFS, et permet une restauration simple ou une extraction vers un autre hôte.
 
+> **v2.3** : ABC déclenche désormais les **backups de volumes Docker via l'API Arcane v3** (`POST /agents/{id}/volumes/{name}/backups`). La rétention est gérée par Arcane (rustic, 30 jours). ABC arrête/démarre le projet lui-même. Voir [CHANGELOG](CHANGELOG.md) pour le détail.
+> 
 > **v2.2** : ABC est maintenant compatible avec **Arcane v3** (nouvelle API : `/agents`, `?action=`, streaming NDJSON). Le fichier `.env` est maintenant sauvegardé **même si** le compose ne référence pas `env_file:`. Voir [CHANGELOG](CHANGELOG.md) pour le détail.
 > 
 > **v2.1** : ABC détecte maintenant les bind mounts relatifs (`./config.yaml`) et les fichiers `.env` nommés (`dashboard.env`, `proxy.env`). Les volumes Docker sont gérés par la sauvegarde intégrée d'Arcane. Voir [CHANGELOG](CHANGELOG.md) pour le détail.
@@ -15,17 +17,52 @@ Arcane Backup Companion (ABC) découvre automatiquement les environnements et pr
 - **Multi-hôtes** : sauvegarde les projets Docker répartis sur plusieurs serveurs (accès local direct ou SSH)
 - **Découverte automatique** : environnements et projets listés depuis l'API Arcane
 - **Données essentielles** : compose (toutes variantes), `.env` (racine + nommés), bind mounts (absolus + relatifs)
-- **Rétention GFS** : Grandfather-Father-Son (quotidien / hebdomadaire) — plafonnée à ~5 semaines pour rester dans la fenêtre de rétention Arcane (30 jours)
+- **Backups de volumes Docker** : déclenchés via l'API Arcane v3 (per-volume), rétention gérée par Arcane (rustic, 30 jours)
+- **Rétention GFS** : Grandfather-Father-Son (quotidien / hebdomadaire) — pour compose/.env/bind mounts (les volumes sont gérés par Arcane)
 - **Restauration** : sur place (avec arrêt/redémarrage) ou extraction vers un répertoire (migration)
 - **Hot backup SQLite** : sauvegarde de la base Arcane à chaud, sans downtime
 - **Logs par hôte** : un log par environnement, purgé automatiquement quand les snapshots associés disparaissent
 - **Tiers de sauvegarde** : `daily` / `weekly` / `all` selon la politique de rétention de chaque projet
+
+### Backups de volumes Docker
+
+ABC déclenche les backups des volumes Docker via l'API Arcane v3. Pour chaque volume sélectionné :
+
+1. ABC arrête le projet (si running) — **toujours**, pour garantir un snapshot cohérent
+2. ABC appelle `POST /agents/{id}/volumes/{name}/backups` pour déclencher le backup
+3. Arcane exécute le backup et le stocke sur son stockage local (NFS `/backups`)
+4. ABC poll le statut du backup jusqu'à `succeeded` ou `failed` (max 5 min)
+5. ABC démarre le projet (si il était running)
+
+**La rétention est gérée par Arcane** (rustic, 30 jours par défaut). ABC ne
+télécharge pas ni ne supprime les backups de volumes.
+
+**Périmètre** : ABC gère les volumes Docker **hors Nextcloud**. Nextcloud
+gère ses propres backups et updates. La policy de backup Arcane doit utiliser
+une blocklist pour exclure les volumes Nextcloud du périmètre ABC.
 
 ## Prérequis
 
 - Python 3.10+
 - Un serveur [Arcane](https://github.com/arcane) avec une clé API
 - Accès aux hôtes Docker : filesystem local (accès direct) ou SSH (clé publique)
+
+### Permissions de la clé API Arcane
+
+ABC nécessite les permissions suivantes sur la clé API Arcane :
+
+| Permission | Usage |
+|---|---|
+| `agents:list` | Lister les agents (hosts) |
+| `agents:read` | Lire les détails, projets, conteneurs, volumes |
+| `projects:stop` | Arrêter un projet avant backup |
+| `projects:start` | Redémarrer un projet après backup |
+| `system-backups:list` | Lister les backups et activités |
+| `system-backups:read` | Voir les policies et configs |
+| `system-backups:create` | Déclencher les backups de volumes |
+
+Sans `system-backups:create`, ABC ne peut pas déclencher les backups de volumes
+et échouera avec une erreur 403.
 
 ## Installation
 
