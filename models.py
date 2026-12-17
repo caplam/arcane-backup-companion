@@ -24,7 +24,7 @@ class AccessMode(Enum):
 class HostAccess:
     """Paramètres de connexion pour un environnement distant."""
     mode: AccessMode
-    hostname: str = ""         # ex: nom d'hote ou adresse IP
+    hostname: str = ""         # ex : nom d'hote ou adresse IP
     port: int = 22
     username: str = "root"
     ssh_key_path: str = ""     # ex: /root/.ssh/id_ed25519

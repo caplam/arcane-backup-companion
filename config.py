@@ -61,7 +61,7 @@ def _discover_bind_mounts_from_compose(compose_content: str, env_content: str = 
     Exclut automatiquement les chemins système (/etc/localtime, /proc, /sys...).
 
     Gère trois formes de sources :
-      1. Chemins absolus : ``//mnt/pool/appdata/app/data``
+      1. Chemins absolus : ``/mnt/pool/appdata/app/data``
       2. Chemins relatifs : ``./config.yaml`` ou ``../shared/data``
          — résolus par rapport à ``projects_dir`` (le répertoire hôte qui
          contient le répertoire du projet). Retourne ``None`` si

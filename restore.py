@@ -588,7 +588,7 @@ def _extract_to_target(snap_path: str, project: Project, target_dir: str) -> boo
       │       ├── compose.yaml
       │       └── .env
       ├── data/                   ← bind mounts extraits (chemins d'origine conservés)
-      │   └── <chemin_original>/  ← ex: /mnt/pool/appdata/authentik/database/
+      │   └── <chemin_original>/  ← ex: mnt/pool/mon-app/database/
       ├── volumes/                ← volumes Docker extraits en fichiers
       │   └── <nom_volume>/
       └── metadata.json

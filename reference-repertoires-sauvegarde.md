@@ -11,7 +11,7 @@
 
 Les répertoires excluables peuvent être :
 - **Dans des volumes Docker** (nommés) — ex: `immich_thumbs`
-- **Dans des bind mounts** — ex: `//mnt/pool/appdata/plex/Cache`
+- **Dans des bind mounts** — ex: `/mnt/pool/appdata/plex/Cache`
 
 → Le chantier ABC doit permettre d'exclure ces chemins dans **les deux cas**
 (volumes ET bind mounts).
