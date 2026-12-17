@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.1 — 2026-12-17
+
+### Fix : polling du statut des backups de volumes
+
+**Bug** : `check_volume_backup_status()` cherchait l'activité dont le `resourceId` correspond au `backup_id`, or l'API range l'ID du backup dans `metadata.backupId` (`resourceId` = nom du volume). Le match n'aboutissait jamais → avertissement « statut inconnu après 5min » alors que le backup avait réussi. De plus le statut d'échec renvoyé par l'API est `failed` (le code testait `failure`) : un échec était traité comme « en cours » puis « inconnu ».
+
+**Fix** : recherche de l'activité via `metadata.backupId` ; acceptation des statuts `failed` et `failure`.
+
 ## 2.3.0 — 2026-11-28
 
 ### Backup des volumes Docker via l'API Arcane v3

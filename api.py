@@ -238,11 +238,12 @@ def check_volume_backup_status(api_url: str, api_key: str, env_id: str,
     Vérifie le statut d'un backup de volume via les activités de l'agent.
 
     L'endpoint GET /agents/{id}/activities liste les activités avec leur statut.
-    On cherche l'activité dont le resourceId correspond au backup_id.
+    On cherche l'activité dont le metadata.backupId correspond au backup_id
+    (resourceId contient le nom du volume, pas l'ID du backup).
 
     Retourne le statut normalisé :
       - "succeeded" si status="success"
-      - "failed" si status="failure"
+      - "failed" si status="failed" ou "failure"
       - "running" si l'activité est en cours
       - None si non trouvée
     """
@@ -253,11 +254,12 @@ def check_volume_backup_status(api_url: str, api_key: str, env_id: str,
             return None
         items = resp.get("data") or []
         for item in items:
-            if item.get("resourceId") == backup_id:
+            meta = item.get("metadata") or {}
+            if meta.get("backupId") == backup_id:
                 status = item.get("status", "")
                 if status == "success":
                     return "succeeded"
-                elif status == "failure":
+                elif status in ("failed", "failure"):
                     return "failed"
                 else:
                     return "running"
