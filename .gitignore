@@ -1,3 +1,8 @@
 __pycache__/
 *.pyc
 venv/
+
+# Configuration locale — contient la cle API Arcane + la topologie de l'infra.
+# NE JAMAIS commiter. Utiliser config.yaml.example comme template.
+config.yaml
+config.yaml.bak-*

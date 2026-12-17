@@ -1,0 +1,82 @@
+# =============================================================================
+#  Arcane Backup Companion — Exemple de configuration
+# =============================================================================
+#  Ce fichier est un TEMPLATE NEUTRE : il ne contient AUCUNE donnée réelle
+#  d'infrastructure (ni clé, ni URL interne, ni noms de stacks/volumes).
+#
+#  Pour l'utiliser :
+#    1. Copiez-le vers `config.yaml` (même répertoire)
+#    2. Adaptez les valeurs à votre infrastructure
+#    3. Ne commitez JAMAIS `config.yaml` : il contient votre clé API Arcane
+#       et la topologie de vos environnements. Il est listé dans .gitignore.
+#
+#  La structure des champs est identique à celle d'un config.yaml réel.
+# =============================================================================
+
+# --- Connexion à Arcane ------------------------------------------------------
+# URL de base de l'API Arcane (l'instance qui gère vos agents Docker)
+arcane_api_url: https://arcane.example.lan/api
+
+# Clé API Arcane (préfixe arc_). À créer dans Arcane > Settings > API keys.
+# SECRETE : à garder dans config.yaml (ignoré par git), jamais dans le repo.
+arcane_api_key: REMPLACER_PAR_VOTRE_CLE_API
+
+# Racine où les sauvegardes sont écrites (côté Arcane / NAS)
+backup_root: /mnt/pool/arcane-backups
+
+# Notifications en fin de run (true/false)
+notifications_enabled: true
+
+# --- Environnements ----------------------------------------------------------
+# Un bloc par agent Arcane (= un hôte / une instance Docker gérée).
+environments:
+  - id: "0"                       # ID de l'agent dans Arcane (0 = instance locale)
+    name: mon-serveur             # Nom lisible (au choix)
+    access:
+      # mode: "ssh"    -> ABC arrête/démarre les projets via SSH (champ hostname…)
+      # mode: "direct" -> ABC passe uniquement par l'API Arcane (pas de SSH)
+      mode: ssh
+      hostname: mon-serveur.lan   # adresse joignable depuis la machine qui lance ABC
+      port: 22
+      username: sauvegarde        # utilisateur SSH
+      ssh_key_path: ~/.ssh/id_sauvegarde
+    # Rétention par défaut aplicada aux projets de cet environnement
+    global_retention:
+      policy: default             # default | weekly
+      schedule: daily             # daily | weekly
+      keep_daily: 7
+      keep_weekly: 4
+      keep_monthly: 6
+    projects:
+      - id: "00000000-0000-0000-0000-000000000000"   # UUID du projet (côté Arcane)
+        name: mon-app             # nom de la stack Docker
+        compose_file_name: compose.yaml
+        compose_dir: /opt/stacks/mon-app
+        retention:
+          policy: default
+          schedule: daily
+          keep_daily: 7
+          keep_weekly: 4
+          keep_monthly: 6
+        data_dir: /opt/stacks/mon-app
+        skip: false               # true = ignorer ce projet au run
+        # Bind mounts (répertoires hôtes) à inclure dans la sauvegarde
+        bind_mounts:
+          - path: /opt/appdata/mon-app/config   # chemin côté hôte
+            container_path: /config             # chemin dans le conteneur
+            selected: true                      # true = inclure dans le backup
+            exclude_patterns:                   # motifs à exclure (facultatifs)
+              - "cache/"
+              - "tmp/"
+        # Volumes Docker nommés (backup délégué à l'API Arcane v3, format rustic)
+        volumes:
+          - name: mon-app_mon-app_data          # nom du volume Docker
+            selected: true
+            exclude_patterns:
+              - "models/"
+
+# --- Exclusions globales -----------------------------------------------------
+# Motifs appliqués à toutes les sauvegardes (top-level, en fin de fichier)
+global_exclusions:
+  - "*.sock"
+  - "lost+found/"
