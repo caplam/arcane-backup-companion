@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.3.2 — 2026-12-18
+
+### Visibilité des erreurs SSH et vérification du redémarrage de l'agent
+
+**Bug** : en cas d'échec du redémarrage d'un agent par SSH, seuls 200 caractères du stderr distant étaient loggués. Un avertissement cosmétique (mise à jour de known_hosts refusée par le filesystem distant, faute de support des hard links) pouvait consommer tout le budget et masquer la vraie erreur. De plus, rien ne vérifiait que l'agent avait effectivement rejoint le serveur après le `compose up -d` : un code de retour à 0 était loggué « redémarré » alors que l'agent pouvait rester hors ligne des heures.
+
+**Fix** :
+- le stderr distant est loggé en entier après filtrage des lignes de bruit connues (known_hosts), la vraie erreur est ainsi lisible directement ;
+- après chaque tentative de démarrage d'agent par SSH, un polling API (60 s) confirme que l'agent est en ligne ; une erreur explicite est logguée sinon.
+
 ## 2.3.1 — 2026-12-17
 
 ### Fix : polling du statut des backups de volumes

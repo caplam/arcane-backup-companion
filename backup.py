@@ -32,7 +32,7 @@ from api import (
     get_project_compose, get_project_runtime,
     stop_project, start_project,
     trigger_volume_backup, check_volume_backup_status,
-    get_container_details, discover_host_paths
+    get_container_details, discover_host_paths, list_environments
 )
 from prune import run_prune, save_metadata, RetentionPolicy
 
@@ -1024,6 +1024,50 @@ def _ssh_quote(value: str) -> str:
     return value.replace("'", "'\\''")
 
 
+# ─── SSH : stderr lisible + vérification du retour de l'agent ──────────────────
+
+# Motifs de lignes stderr tenus pour du bruit cosmétique connu : la mise à jour
+# de known_hosts peut être refusée par le filesystem distant (absence de support
+# des hard links, par exemple) alors que la commande distante s'exécute normalement
+# sous StrictHostKeyChecking=no. Ces lignes sont retirées avant log pour que la
+# vraie erreur reste lisible.
+_SSH_NOISE_PATTERNS = (
+    "hostfile_replace_entries:",
+    "Failed to add the host to the list of known hosts",
+    "Warning: Permanently added",
+)
+
+
+def _ssh_stderr_clean(stderr: Optional[str]) -> str:
+    """Retourne le stderr distant en entier, moins les lignes de bruit connues."""
+    if not stderr:
+        return ""
+    kept = [line for line in stderr.splitlines()
+            if not any(pat in line for pat in _SSH_NOISE_PATTERNS)]
+    return "\n".join(kept).strip()
+
+
+def _wait_agent_online(config: Config, env: Environment,
+                       timeout_s: int = 60, interval_s: int = 5) -> bool:
+    """Interroge l'API Arcane jusqu'à ce que l'agent de l'environnement soit en ligne.
+
+    Après un redémarrage par SSH, un code de retour à 0 ne prouve que la commande
+    distante a été lancée, pas que l'agent a rejoint le serveur. Retourne True si
+    l'agent est en ligne dans le délai, False sinon.
+    """
+    time.sleep(interval_s)
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            for agent in list_environments(config.arcane_api_url, config.arcane_api_key):
+                if str(agent.get("id")) == str(env.id) and agent.get("status") == "online":
+                    return True
+        except ArcaneError:
+            pass  # API injoignable pendant le redémarrage de l'agent — on continue
+        time.sleep(interval_s)
+    return False
+
+
 # ─── Backup d'un bind mount (local) ─────────────────────────────────────────────
 
 # Cache des chemins hôte découverts, par environnement (une seule requête API par env)
@@ -1160,7 +1204,7 @@ def backup_project(config: Config, env: Environment, project: Project,
             if result.returncode == 0:
                 logger.info("  ✅ Agent arrêté")
             else:
-                logger.warning(f"  ⚠️  Échec arrêt SSH: {result.stderr[:200]}")
+                logger.warning(f"  ⚠️  Échec arrêt SSH: {_ssh_stderr_clean(result.stderr)}")
         except subprocess.TimeoutExpired:
             logger.warning("  ⚠️  Timeout arrêt SSH")
         time.sleep(3)
@@ -1190,10 +1234,18 @@ def backup_project(config: Config, env: Environment, project: Project,
         try:
             result = subprocess.run(ssh_cmd, shell=True, capture_output=True, text=True, timeout=60)
             if result.returncode == 0:
-                logger.info("  ✅ Agent redémarré")
+                # Un code de retour à 0 ne prouve que le lancement de la commande
+                # distante : on vérifie via l'API que l'agent a bien rejoint le serveur.
+                if _wait_agent_online(config, env):
+                    logger.info("  ✅ Agent redémarré (confirmé via API)")
+                else:
+                    logger.error("  ❌ Agent toujours hors ligne 60 s après le démarrage SSH")
+                    report.error(env_name, proj_name,
+                                 "Agent still offline after SSH start (API check 60s)")
             else:
-                logger.warning(f"  ⚠️  Échec démarrage SSH: {result.stderr[:200]}")
-                report.error(env_name, proj_name, f"Agent SSH start failed: {result.stderr[:100]}")
+                stderr_clean = _ssh_stderr_clean(result.stderr)
+                logger.warning(f"  ⚠️  Échec démarrage SSH: {stderr_clean}")
+                report.error(env_name, proj_name, f"Agent SSH start failed: {stderr_clean[:500]}")
         except subprocess.TimeoutExpired:
             logger.error("  ❌ Timeout démarrage agent via SSH")
             report.error(env_name, proj_name, "Agent SSH start timeout")
